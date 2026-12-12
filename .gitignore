@@ -1,0 +1,4 @@
+build/
+build-dbg/
+JUCE
+renders/

@@ -1,0 +1,79 @@
+name: Build Drumatics
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-24.04
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libgl1-mesa-dev libfontconfig1-dev libfreetype-dev libxext-dev libxcomposite-dev
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+          else
+            cmake -B build -DCMAKE_BUILD_TYPE=Release
+          fi
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      # ---- macOS: firma ad-hoc (Valpodelica Music) + validación del Audio Unit
+      - name: Sign (ad-hoc) and validate AU
+        if: runner.os == 'macOS'
+        run: |
+          cd build/Drumatics_artefacts/Release
+          for b in "VST3/Valpodelica Drumatics.vst3" "AU/Valpodelica Drumatics.component" "Standalone/Valpodelica Drumatics.app"; do
+            xattr -cr "$b"
+            codesign --force --deep --sign - --identifier "cl.valpodelica.drumatics" "$b"
+            codesign --verify --deep --strict --verbose=2 "$b"
+          done
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "AU/Valpodelica Drumatics.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -a | grep -i "Valpodelica"
+          auval -v aumu Drmt Vlpd
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          R=build/Drumatics_artefacts/Release
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            ditto -c -k --keepParent "$R/VST3/Valpodelica Drumatics.vst3"      "dist/Valpodelica Drumatics VST3 (mac).zip"
+            ditto -c -k --keepParent "$R/AU/Valpodelica Drumatics.component"   "dist/Valpodelica Drumatics AU (mac).zip"
+            ditto -c -k --keepParent "$R/Standalone/Valpodelica Drumatics.app" "dist/Valpodelica Drumatics Standalone (mac).zip"
+          elif [ "$RUNNER_OS" == "Linux" ]; then
+            tar -czf "dist/Valpodelica Drumatics (linux).tar.gz" -C "$R" VST3 Standalone
+          else
+            cp -R "$R/VST3" "$R/Standalone" dist/
+          fi
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Drumatics-${{ matrix.name }}
+          path: dist
