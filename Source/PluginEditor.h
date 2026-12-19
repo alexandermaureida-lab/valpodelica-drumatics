@@ -28,6 +28,22 @@ public:
 };
 
 // ============================================================================
+//  Slider de afinación: arrastrar = semitonos enteros, Ctrl/Cmd + arrastrar = fino (cents)
+// ============================================================================
+class SnapSlider : public juce::Slider
+{
+public:
+    bool semitoneSnap = false;
+    double snapValue (double attempted, DragMode mode) override
+    {
+        if (semitoneSnap && mode != notDragging && ! juce::ModifierKeys::currentModifiers.isCommandDown()
+            && ! juce::ModifierKeys::currentModifiers.isCtrlDown() && ! juce::ModifierKeys::currentModifiers.isAltDown())
+            return std::round (attempted);
+        return attempted;
+    }
+};
+
+// ============================================================================
 //  Perilla con etiqueta
 // ============================================================================
 class EmberKnob : public juce::Component
@@ -39,7 +55,7 @@ public:
     void paint (juce::Graphics&) override;
     void rebind (const juce::String& paramId);
 
-    juce::Slider slider;
+    SnapSlider slider;
 private:
     juce::AudioProcessorValueTreeState& state;
     juce::String label, hint;
@@ -53,20 +69,25 @@ private:
 class PadGrid : public juce::Component
 {
 public:
-    explicit PadGrid (DrumaticsAudioProcessor& p) : proc (p) {}
+    explicit PadGrid (DrumaticsAudioProcessor& p);
     void paint (juce::Graphics&) override;
+    void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void tick (double now);
+    void refreshTooltips();
     std::function<void (int)> onSelect;
     int selected = 2;
     juce::Colour accent { 0xffff6a1f };
 private:
     juce::Rectangle<float> padRect (int i) const;
     DrumaticsAudioProcessor& proc;
+    std::array<SnapSlider, drumatics::kNumPads> tuneKnobs;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, drumatics::kNumPads> tuneAttach;
     std::array<uint32_t, drumatics::kNumPads> seen {};
     std::array<double, drumatics::kNumPads> hitTime {};
     std::array<float, drumatics::kNumPads> hitVel {};
     double now = 0.0;
+    int tipStyle = -1;
 };
 
 // ============================================================================

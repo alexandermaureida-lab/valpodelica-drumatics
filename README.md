@@ -1,4 +1,4 @@
-# VALPODELICA · DRUMATICS — Cinematic & World Percussion v1.1
+# VALPODELICA · DRUMATICS — Cinematic & World Percussion v1.2
 
 Un instrumento de percusión cinemática (VST3 / AU / Standalone) de **Valpodelica Music**.
 Taikos, bombos legüeros, impactos de tráiler, booms sub, yunques, gongs y swells invertidos,
@@ -76,7 +76,11 @@ Al elegir INDIA los 12 pads cambian de instrumento y conservan su rol en los pat
 
 **FX RACK**: HALL (sala; tamaño y color según el mundo) · GLUE (compresor de bus)
 
-**PAD EDIT**: TUNE, DECAY, LEVEL y PAN del pad seleccionado (los 48 son automatizables).
+**TUNE en cada pad** (v1.2): cada uno de los 12 pads tiene su propia perilla de afinación (±12 semitonos).
+Arrastrar = semitonos enteros · **Ctrl/Cmd + arrastrar = fino (cents)** · doble clic = 0. Si el pad está afinado,
+la cantidad aparece bajo la nota (por ejemplo +5 o −0.35). Tocar la perilla también selecciona el pad.
+
+**PAD EDIT**: TUNE, DECAY, LEVEL y PAN del pad seleccionado (los 48 son automatizables; el TUNE se comporta igual que el de los pads).
 
 **MASTER**: VOLUME + limitador a −0.5 dBFS · vúmetro · lectura de mundo, secuencia, capa y voces.
 

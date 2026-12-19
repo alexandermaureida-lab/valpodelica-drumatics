@@ -103,6 +103,36 @@ void DrumaticsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, in
     const float ang = a0 + pos * (a1 - a0);
     const bool over = s.isMouseOverOrDragging();
 
+    // perilla mini de afinación (dentro de los pads): arco bipolar desde el centro
+    if (s.getProperties().contains ("mini"))
+    {
+        const float ar = R * 0.86f, th = juce::jmax (2.0f, R * 0.17f);
+        const float mid = (a0 + a1) * 0.5f;
+        juce::Path track;
+        track.addCentredArc (c.x, c.y, ar, ar, 0.0f, a0, a1, true);
+        g.setColour (juce::Colour (0xff2a221d));
+        g.strokePath (track, juce::PathStrokeType (th, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colour (0xff4a3d33));
+        g.fillEllipse (c.x + ar * std::sin (mid) - 1.2f, c.y - ar * std::cos (mid) - 1.2f, 2.4f, 2.4f);
+        if (std::abs (ang - mid) > 0.01f)
+        {
+            juce::Path val;
+            val.addCentredArc (c.x, c.y, ar, ar, 0.0f, juce::jmin (mid, ang), juce::jmax (mid, ang), true);
+            g.setColour (accent.withAlpha (0.25f));
+            g.strokePath (val, juce::PathStrokeType (th * 2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (accent);
+            g.strokePath (val, juce::PathStrokeType (th, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        const float br = R * 0.56f;
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2c241e), c.x, c.y - br, juce::Colour (0xff0a0807), c.x, c.y + br, false));
+        g.fillEllipse (c.x - br, c.y - br, br * 2.0f, br * 2.0f);
+        g.setColour (over ? accent : juce::Colour (0xff3a2f28));
+        g.drawEllipse (c.x - br, c.y - br, br * 2.0f, br * 2.0f, 1.0f);
+        g.setColour (over ? juce::Colours::white : kText);
+        g.drawLine (c.x, c.y, c.x + br * 0.85f * std::sin (ang), c.y - br * 0.85f * std::cos (ang), 1.6f);
+        return;
+    }
+
     // marcas exteriores
     const int ticks = 31;
     for (int i = 0; i < ticks; ++i)
@@ -309,6 +339,47 @@ void EmberKnob::paint (juce::Graphics& g)
 // ============================================================================
 //  PadGrid
 // ============================================================================
+PadGrid::PadGrid (DrumaticsAudioProcessor& p) : proc (p)
+{
+    for (int i = 0; i < kNumPads; ++i)
+    {
+        auto& k = tuneKnobs[(size_t) i];
+        k.semitoneSnap = true;
+        k.getProperties().set ("mini", true);
+        k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        k.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+        k.setMouseDragSensitivity (150);
+        k.setPopupDisplayEnabled (true, true, this);
+        tuneAttach[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+            proc.apvts, DrumaticsAudioProcessor::padParamId (i, "tune"), k);
+        k.setDoubleClickReturnValue (true, 0.0);
+        k.onDragStart = [this, i] { selected = i; if (onSelect) onSelect (i); repaint(); };
+        k.onValueChange = [this] { repaint(); };
+        addAndMakeVisible (k);
+    }
+    refreshTooltips();
+}
+
+void PadGrid::refreshTooltips()
+{
+    tipStyle = proc.getStyleIndex();
+    for (int i = 0; i < kNumPads; ++i)
+        tuneKnobs[(size_t) i].setTooltip (juce::String ("TUNE ") + padDef (tipStyle, i).name
+            + ": arrastra = semitonos  |  Ctrl/Cmd + arrastra = fino (cents)  |  doble clic = 0");
+}
+
+void PadGrid::resized()
+{
+    for (int i = 0; i < kNumPads; ++i)
+    {
+        const auto r = padRect (i);
+        const float d = juce::jlimit (20.0f, 30.0f, r.getHeight() * 0.40f);
+        tuneKnobs[(size_t) i].setBounds (juce::Rectangle<float> (d, d)
+            .withPosition (r.getRight() - d - 4.0f, r.getY() + 3.0f).toNearestInt());
+    }
+}
+
 juce::Rectangle<float> PadGrid::padRect (int i) const
 {
     const int cols = 4, rows = 3;
@@ -323,6 +394,7 @@ juce::Rectangle<float> PadGrid::padRect (int i) const
 void PadGrid::tick (double t)
 {
     now = t;
+    if (proc.getStyleIndex() != tipStyle) refreshTooltips();
     for (int i = 0; i < kNumPads; ++i)
     {
         const auto s = proc.getHitSerial (i);
@@ -389,8 +461,16 @@ void PadGrid::paint (juce::Graphics& g)
         g.setFont (DrumaticsLookAndFeel::mono (9.0f, true));
         g.setColour (sel ? accent : kDim);
         g.drawText (juce::String (noteName (note)) + juce::String (note / 12 - 2), tr.toNearestInt(), juce::Justification::topLeft, false);
-        g.setColour (kDim.withAlpha (0.8f));
-        g.drawText (juce::String (i + 1).paddedLeft ('0', 2), tr.toNearestInt(), juce::Justification::topRight, false);
+        // afinación actual junto a la nota (solo si no está en 0)
+        const float tune = proc.apvts.getRawParameterValue (DrumaticsAudioProcessor::padParamId (i, "tune"))->load();
+        if (std::abs (tune) >= 0.005f)
+        {
+            const bool whole = std::abs (tune - std::round (tune)) < 0.005f;
+            g.setColour (accent);
+            g.setFont (DrumaticsLookAndFeel::mono (8.5f, true));
+            g.drawText ((tune > 0 ? "+" : "") + juce::String (tune, whole ? 0 : 2),
+                        tr.toNearestInt().withTrimmedTop (11), juce::Justification::topLeft, false);
+        }
 
         g.setFont (DrumaticsLookAndFeel::mono (12.5f, true).withExtraKerningFactor (0.08f));
         g.setColour (juce::Colours::white.interpolatedWith (kText, 1.0f - flash).withAlpha (0.92f));
@@ -621,7 +701,8 @@ DrumaticsAudioProcessorEditor::DrumaticsAudioProcessorEditor (DrumaticsAudioProc
     kIntensity = mk ("intensity", "INTENSIDAD", "CAPAS 1-3", "Capas del patron: L1 base, L2 relleno, L3 todo (redobles, metales, impactos). El mod wheel suma.", false);
 
     const int sel = pads.selected;
-    kPadTune  = mk (DrumaticsAudioProcessor::padParamId (sel, "tune"),  "TUNE",  "SEMITONOS", "Afinacion del pad seleccionado.", false);
+    kPadTune  = mk (DrumaticsAudioProcessor::padParamId (sel, "tune"),  "TUNE",  "SEMITONOS", "Afinacion del pad seleccionado: arrastra = semitonos, Ctrl/Cmd + arrastra = fino (cents), doble clic = 0.", false);
+    kPadTune->slider.semitoneSnap = true;
     kPadDecay = mk (DrumaticsAudioProcessor::padParamId (sel, "decay"), "DECAY", "x0.25-x4",  "Largo del pad seleccionado.", false);
     kPadLevel = mk (DrumaticsAudioProcessor::padParamId (sel, "level"), "LEVEL", "dB",        "Volumen del pad seleccionado.", false);
     kPadPan   = mk (DrumaticsAudioProcessor::padParamId (sel, "pan"),   "PAN",   "L / R",     "Paneo del pad seleccionado.", false);
@@ -785,7 +866,7 @@ void DrumaticsAudioProcessorEditor::paint (juce::Graphics& g)
         }
         g.setFont (mono (9.0f));
         g.setColour (kDim);
-        g.drawText ("CINEMATIC & WORLD PERCUSSION  //  v1.1", text.translated (2, 0), juce::Justification::centredLeft);
+        g.drawText ("CINEMATIC & WORLD PERCUSSION  //  v1.2", text.translated (2, 0), juce::Justification::centredLeft);
 
         const float led = juce::jlimit (0.0f, 1.0f, meter * 2.0f);
         auto ledR = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ (float) rHeader.getRight() - 18.0f, (float) rHeader.getCentreY() + 2.0f });

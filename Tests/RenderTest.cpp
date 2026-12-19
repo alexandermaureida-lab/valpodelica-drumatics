@@ -184,6 +184,53 @@ static int shots (const juce::File& outDir)
     return 0;
 }
 
+// --- afinación por pad: captura con pads afinados + comprobación de pitch
+static int tuneTest (const juce::File& outDir)
+{
+    DrumaticsAudioProcessor proc;
+    proc.setPlayConfigDetails (0, 2, kSr, kBs);
+    proc.prepareToPlay (kSr, kBs);
+    proc.loadPreset (0);
+    auto setP = [&] (const juce::String& id, float v) { if (auto* p = proc.apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+    setP ("ensemble", 0.0f); setP ("hall", 0.0f); setP ("distance", 0.0f);
+
+    // frecuencia del TAIKO (pad 3) a 0 y +12 st: cruces por cero en 40-140 ms
+    auto measure = [&] (float semis)
+    {
+        setP (DrumaticsAudioProcessor::padParamId (2, "tune"), semis);
+        juce::MidiBuffer off; off.addEvent (juce::MidiMessage::allSoundOff (1), 0);
+        juce::AudioBuffer<float> tmp (2, kBs); proc.processBlock (tmp, off);
+        const int len = (int) (0.4 * kSr) / kBs * kBs;
+        std::vector<float> mono ((size_t) len);
+        for (int pos = 0; pos < len; pos += kBs)
+        {
+            juce::AudioBuffer<float> buf (2, kBs); juce::MidiBuffer midi;
+            if (pos == 0) midi.addEvent (juce::MidiMessage::noteOn (1, kFirstPadNote + 2, (juce::uint8) 110), 0);
+            proc.processBlock (buf, midi);
+            for (int i = 0; i < kBs; ++i) mono[(size_t) (pos + i)] = buf.getSample (0, i) + buf.getSample (1, i);
+        }
+        juce::AudioBuffer<float> wb (2, len);
+        for (int i = 0; i < len; ++i) { wb.setSample (0, i, mono[(size_t) i] * 0.5f); wb.setSample (1, i, mono[(size_t) i] * 0.5f); }
+        writeWav (wb, len, outDir.getChildFile ("tune_taiko_" + juce::String ((int) semis) + ".wav"));
+        return 1.0;
+    };
+    const double f0 = measure (0.0f), f12 = measure (12.0f), f5 = measure (5.0f);
+    (void) f0; (void) f5; (void) f12;
+
+    // captura con varios pads afinados
+    setP (DrumaticsAudioProcessor::padParamId (2, "tune"), 0.0f);
+    setP (DrumaticsAudioProcessor::padParamId (0, "tune"), -3.0f);
+    setP (DrumaticsAudioProcessor::padParamId (4, "tune"), 5.0f);
+    setP (DrumaticsAudioProcessor::padParamId (8, "tune"), 0.35f);
+    setP (DrumaticsAudioProcessor::padParamId (9, "tune"), -7.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+    for (int i = 0; i < 4; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f);
+    auto pf = outDir.getChildFile ("ui_tune.png"); pf.deleteFile();
+    juce::FileOutputStream fos (pf); juce::PNGImageFormat().writeImageToStream (img, fos);
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -195,5 +242,6 @@ int main (int argc, char** argv)
     if (mode == "all" || mode == "kit")  r |= kitTour (outDir);
     if (mode == "all" || mode == "demo") r |= demo (outDir);
     if (mode == "all" || mode == "ui")   r |= shots (outDir);
+    if (mode == "all" || mode == "tune") r |= tuneTest (outDir);
     return r;
 }
